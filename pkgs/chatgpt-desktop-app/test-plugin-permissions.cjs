@@ -3,7 +3,33 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
 const vm = require("node:vm");
-const { patch } = require(process.argv[3]);
+const { patch, patchDirectory } = require(process.argv[3]);
+
+async function checkBundleSelection() {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "chatgpt-bundles-"));
+  const server = path.join(directory, "app-server-host.js");
+  const installer = path.join(directory, "early-bootstrap.js");
+  const duplicate = path.join(directory, "duplicate.js");
+  const logger = 'log("BundledPluginsMarketplace");';
+  const helper = 'async function copy(e,t){if("win32"!==process.platform)return void await f().cp(e,t,{recursive:!0,verbatimSymlinks:!0});await copyDirectoryAllowDecryptedDestinationOnEncryptionFailure(e,t)}';
+  try {
+    await fs.writeFile(server, logger);
+    await fs.writeFile(path.join(directory, "unrelated.js"), helper);
+    assert.throws(() => patchDirectory(directory), /found 0/);
+
+    await fs.writeFile(installer, logger + helper);
+    await fs.writeFile(duplicate, logger + helper);
+    assert.throws(() => patchDirectory(directory), /found 2/);
+    assert.equal(await fs.readFile(installer, "utf8"), logger + helper);
+
+    await fs.unlink(duplicate);
+    patchDirectory(directory);
+    assert.equal(await fs.readFile(server, "utf8"), logger);
+    assert.equal(await fs.readFile(installer, "utf8"), patch(logger + helper));
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+}
 
 async function loadCopies(directory) {
   const files = (await fs.readdir(directory)).filter(name => name.endsWith(".js"));
@@ -98,6 +124,7 @@ async function checkCopy(copy) {
 async function main() {
   assert.notEqual(process.getuid(), 0, "run unprivileged so permission checks are meaningful");
   assert.throws(() => patch("upstream helper changed"), /Expected one bundled plugin copy branch/);
+  await checkBundleSelection();
   for (const copy of await loadCopies(process.argv[2])) await checkCopy(copy);
   console.log("Bundled plugin copy: edits, cleanup and repeated updates work; read-only inputs and symlink targets unchanged");
 }

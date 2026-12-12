@@ -39,11 +39,14 @@ function patchDirectory(directory) {
   const candidates = fs.readdirSync(directory)
     .filter(name => name.endsWith(".js"))
     .map(name => path.join(directory, name))
-    // Internal marketplace downloads share the warning marker but do not copy
-    // bundled plugins from the Nix store. Select the bundled marketplace itself.
-    .filter(file => fs.readFileSync(file, "utf8").includes("BundledPluginsMarketplace"));
+    // The app server also logs under BundledPluginsMarketplace, but only the
+    // installer copies bundled plugins from the Nix store.
+    .filter(file => {
+      const source = fs.readFileSync(file, "utf8");
+      return source.includes("BundledPluginsMarketplace") && source.search(branch) !== -1;
+    });
   if (candidates.length !== 1) {
-    throw new Error(`Expected one bundled marketplace bundle, found ${candidates.length}`);
+    throw new Error(`Expected one bundled marketplace copy bundle, found ${candidates.length}`);
   }
   const file = candidates[0];
   fs.writeFileSync(file, patch(fs.readFileSync(file, "utf8")));
